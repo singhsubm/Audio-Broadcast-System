@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html>
+<body>
+    <h1>Listener Room</h1>
+    <button id="joinBtn" onclick="joinAudio()">🔊 Tap to Join Audio</button>
+    <p id="status">Waiting...</p>
+
+    <audio id="remoteAudio" controls autoplay></audio>
+
+    <script src="https://cdn.socket.io/4.8.3/socket.io.min.js"></script>
+    <script>
+        const socket = io('http://10.42.53.136:4000'); // Server URL
+        const config = {
+            iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+        };
+
+        let peerConnection;
+
+        function joinAudio() {
+            // Audio Context resume karna padta hai browser policy ke wajah se
+            document.getElementById('status').innerText = "Connecting...";
+            socket.emit('watcher'); // Admin ko request bhejo
+            document.getElementById('joinBtn').style.display = 'none';
+        }
+
+        // --- WebRTC Handling ---
+
+        socket.on('offer', (id, description) => {
+            peerConnection = new RTCPeerConnection(config);
+
+            // Jab audio stream aaye
+            peerConnection.ontrack = event => {
+                const audio = document.getElementById('remoteAudio');
+                audio.srcObject = event.streams[0];
+                document.getElementById('status').innerText = "🔴 Live Audio Playing";
+            };
+
+            peerConnection.onicecandidate = event => {
+                if (event.candidate) {
+                    socket.emit('candidate', id, event.candidate);
+                }
+            };
+
+            peerConnection.setRemoteDescription(description)
+                .then(() => peerConnection.createAnswer())
+                .then(sdp => peerConnection.setLocalDescription(sdp))
+                .then(() => {
+                    socket.emit('answer', id, peerConnection.localDescription);
+                });
+        });
+
+        socket.on('candidate', (id, candidate) => {
+            peerConnection.addIceCandidate(new RTCIceCandidate(candidate))
+                .catch(e => console.error(e));
+        });
+
+        socket.on('broadcaster', () => {
+            document.getElementById('status').innerText = "Broadcast Available! Click Join.";
+        });
+
+        socket.on('broadcaster-left', () => {
+            document.getElementById('status').innerText = "Stream Ended.";
+            if(peerConnection) peerConnection.close();
+        });
+    </script>
+</body>
+</html>

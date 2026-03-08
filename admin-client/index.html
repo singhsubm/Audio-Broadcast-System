@@ -1,0 +1,261 @@
+<!doctype html>
+<html>
+  <head>
+    <title>Admin Spotify Broadcaster</title>
+    <style>
+      body {
+        font-family: sans-serif;
+        padding: 20px;
+        background: #222;
+        color: white;
+      }
+      button {
+        padding: 10px 20px;
+        font-size: 16px;
+        cursor: pointer;
+        background: #1db954;
+        border: none;
+        color: white;
+        border-radius: 20px;
+      }
+      button:disabled {
+        background: #555;
+        cursor: not-allowed;
+      }
+      #status {
+        margin-top: 20px;
+        padding: 10px;
+        background: #333;
+        border-radius: 5px;
+      }
+      .log {
+        font-size: 12px;
+        color: #aaa;
+        margin-top: 5px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>🎵 Admin Broadcaster</h1>
+    <h3 id="listenerCount" style="color: #1db954">👥 Listeners: 0</h3>
+    <p>Spotify/System Audio Listeners ko sunao.</p>
+
+    <button id="startBtn" onclick="startBroadcast()">📡 Start Broadcast</button>
+    <button
+      id="stopBtn"
+      onclick="stopBroadcast()"
+      disabled
+      style="background: #e74c3c"
+    >
+      🛑 Stop
+    </button>
+
+    <canvas
+      id="visualizer"
+      width="600"
+      height="100"
+      style="
+        background: #000;
+        border-radius: 10px;
+        margin-top: 20px;
+        width: 100%;
+      "
+    ></canvas>
+
+    <div id="status">Status: Ready to connect...</div>
+    <div id="logs" class="log"></div>
+
+    <script src="https://cdn.socket.io/4.8.3/socket.io.min.js"></script>
+    <script>
+      const { ipcRenderer } = require("electron");
+
+      const socket = io("http://10.42.53.136:4000");
+      //const socket = io("https://89c3-2402-3a80-369-cf79-79f1-ef1a-ea09-84bd.ngrok-free.app/");
+       // Server URL
+      const peerConnections = {};
+      let localStream = null;
+
+      // Global variables ke paas
+      let audioContext, analyser, sourceNode;
+
+      function setupVisualizer(stream) {
+        const canvas = document.getElementById("visualizer");
+        const canvasCtx = canvas.getContext("2d");
+
+        if (!audioContext) audioContext = new AudioContext();
+        analyser = audioContext.createAnalyser();
+        sourceNode = audioContext.createMediaStreamSource(stream);
+
+        sourceNode.connect(analyser);
+        analyser.fftSize = 256;
+
+        const bufferLength = analyser.frequencyBinCount;
+        const dataArray = new Uint8Array(bufferLength);
+
+        function draw() {
+          requestAnimationFrame(draw);
+          analyser.getByteFrequencyData(dataArray);
+
+          canvasCtx.fillStyle = "#000";
+          canvasCtx.fillRect(0, 0, canvas.width, canvas.height);
+
+          const barWidth = (canvas.width / bufferLength) * 2.5;
+          let barHeight;
+          let x = 0;
+
+          for (let i = 0; i < bufferLength; i++) {
+            barHeight = dataArray[i] / 2;
+            // Spotify Green Color
+            canvasCtx.fillStyle = `rgb(29, 185, 84)`;
+            canvasCtx.fillRect(
+              x,
+              canvas.height - barHeight,
+              barWidth,
+              barHeight,
+            );
+            x += barWidth + 1;
+          }
+        }
+        draw();
+      }
+
+      // WebRTC Config (Google STUN servers - Free & Reliable)
+      const config = {
+        iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+      };
+
+      function log(msg) {
+        console.log(msg);
+        document.getElementById("logs").innerText = msg;
+      }
+
+      // 1. Start Broadcast Process
+      async function startBroadcast() {
+        try {
+          document.getElementById("status").innerText =
+            "Status: Asking for permissions...";
+
+          // Step A: Get Sources from Main Process
+          const sources = await ipcRenderer.invoke("get-sources");
+
+          // Step B: Find 'Entire Screen' (Best for System Audio Loopback)
+          // Windows pe 'Entire Screen' hota hai, Mac pe screen ID scan karni padti hai
+          const source =
+            sources.find((s) => s.name === "Entire Screen") || sources[0];
+
+          if (!source) throw new Error("No screen source found!");
+
+          log(`Selected Source: ${source.name} (ID: ${source.id})`);
+
+          // Step C: Capture Audio Only (Hack: Get Video+Audio, then verify Audio)
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              mandatory: {
+                chromeMediaSource: "desktop",
+                chromeMediaSourceId: source.id,
+              },
+            },
+            video: {
+              mandatory: {
+                chromeMediaSource: "desktop",
+                chromeMediaSourceId: source.id,
+                maxWidth: 100, // Video chhota rakho, bandwidth bachegi
+                maxHeight: 100,
+                maxFrameRate: 1, // Video chahiye hi nahi hume
+              },
+            },
+          });
+
+          // Step D: Filter - Sirf Audio Track rakho
+          const audioTrack = stream.getAudioTracks()[0];
+          if (!audioTrack)
+            throw new Error(
+              "System Audio capture nahi ho paya! Check OS permissions.",
+            );
+
+          localStream = new MediaStream([audioTrack]); // Naya stream sirf audio ke saath
+          setupVisualizer(localStream);
+
+          // UI Update
+          document.getElementById("status").innerText =
+            `🔴 Broadcasting: ${source.name}`;
+          document.getElementById("startBtn").disabled = true;
+          document.getElementById("stopBtn").disabled = false;
+
+          // Server ko batao: Admin Live Hai
+          socket.emit("broadcaster");
+
+          // Video track stop kar do (memory leak bachane ke liye)
+          stream.getVideoTracks()[0].stop();
+        } catch (e) {
+          console.error(e);
+          document.getElementById("status").innerText = "Error: " + e.message;
+        }
+      }
+
+      function stopBroadcast() {
+        if (localStream) {
+          localStream.getTracks().forEach((track) => track.stop());
+        }
+        socket.emit("disconnect");
+        location.reload(); // App refresh kar do easy reset ke liye
+      }
+
+      // --- Signaling Logic (Listener Connection Handling) ---
+      socket.on("listener-count", (count) => {
+        document.getElementById("listenerCount").innerText =
+          `👥 Listeners: ${count}`;
+      });
+
+      // Jab naya Listener aaye
+      socket.on("watcher", (id) => {
+        log(`New Listener connecting: ${id}`);
+
+        const peerConnection = new RTCPeerConnection(config);
+        peerConnections[id] = peerConnection;
+
+        // Apne Audio Stream ko connection mein add karo
+        if (localStream) {
+          localStream
+            .getTracks()
+            .forEach((track) => peerConnection.addTrack(track, localStream));
+        }
+
+        // ICE Candidates exchange
+        peerConnection.onicecandidate = (event) => {
+          if (event.candidate) {
+            socket.emit("candidate", id, event.candidate);
+          }
+        };
+
+        // Offer bhejo Listener ko
+        peerConnection
+          .createOffer()
+          .then((sdp) => peerConnection.setLocalDescription(sdp))
+          .then(() => {
+            socket.emit("offer", id, peerConnection.localDescription);
+          });
+      });
+
+      socket.on("answer", (id, description) => {
+        if (peerConnections[id]) {
+          peerConnections[id].setRemoteDescription(description);
+        }
+      });
+
+      socket.on("candidate", (id, candidate) => {
+        if (peerConnections[id]) {
+          peerConnections[id].addIceCandidate(new RTCIceCandidate(candidate));
+        }
+      });
+
+      socket.on("disconnectPeer", (id) => {
+        if (peerConnections[id]) {
+          peerConnections[id].close();
+          delete peerConnections[id];
+          log(`Listener disconnected: ${id}`);
+        }
+      });
+    </script>
+  </body>
+</html>
