@@ -1,96 +1,73 @@
-# 🎧 Silent Disco -- Real-Time Audio Broadcast System
+# Silent Disco — real-time audio broadcast prototype
 
-![Node](https://img.shields.io/badge/Backend-Node.js-green)
-![React](https://img.shields.io/badge/Frontend-React-blue)
-![Electron](https://img.shields.io/badge/Desktop-Electron-lightgrey)
-![WebRTC](https://img.shields.io/badge/Streaming-WebRTC-orange)
-![Socket.io](https://img.shields.io/badge/Realtime-Socket.io-black)
+A multi-client audio broadcast prototype with an Electron broadcaster, a React listener interface, a Socket.IO signalling server, and WebRTC peer connections.
 
-Silent Disco is a real-time audio broadcasting system that allows an
-admin to stream system audio (Spotify, YouTube, etc.) to multiple
-listeners using WebRTC.
+## Architecture
 
-------------------------------------------------------------------------
+- `admin-client/`: Electron desktop broadcaster and system-audio capture UI.
+- `server/`: Express static hosting and Socket.IO signalling relay.
+- `listener-app/`: React/Vite listener client with Web Audio controls and visualizer.
+- `listener-client/`: additional listener UI artefact retained from the original project.
 
-# Features
+## Features
 
-## System Audio Capture
+- WebRTC offer/answer and ICE-candidate signalling.
+- Listener registration and active listener count.
+- Audio visualizer, gain control, and listener-side delay tuning.
+- Electron desktop broadcaster prototype.
 
-Electron-based admin app captures desktop/system audio and broadcasts
-it.
+## Run locally
 
-## Low Latency Streaming
+Install and build the listener app:
 
-Uses WebRTC peer-to-peer streaming for near real-time audio.
+```bash
+cd listener-app
+npm install
+npm run build
+```
 
-## Live Listener Count
+Start the signalling server in another terminal:
 
-Admin dashboard shows active listeners.
+```bash
+cd server
+npm install
+npm start
+```
 
-## Audio Visualizer
+The server listens on port `4000` by default. Set `PORT` to override it. `GET /health` returns a small health response.
 
-Dynamic audio visualizers built using Web Audio API.
+Update `listener-app/src/socket.js` to point to the host running the server. Then start the broadcaster:
 
-## Sync Tuning (Anti Echo)
+```bash
+cd admin-client
+npm install
+npm start
+```
 
-Delay slider allows users to manually sync audio across devices.
+## Signalling rules
 
-## Mobile Friendly
+The server tracks one active broadcaster and a set of registered listeners. Only the active broadcaster may send offers to registered listeners. Only a registered listener may answer the active broadcaster. ICE candidates may travel in either direction within that active session. Invalid signalling attempts receive `signaling-error` and are not relayed.
 
-Listeners can join from any device browser.
+Run the policy tests:
 
-------------------------------------------------------------------------
+```bash
+cd server
+npm test
+```
 
-# Architecture
+## Security and deployment limitations
 
-Admin Broadcaster (Electron) \| \| WebRTC v Signaling Server (Node.js +
-Socket.io) \| \| Signaling v Listener App (React + Tailwind)
+**This repository is a prototype, not a production-ready public streaming service.** The broadcaster registration event is not authenticated: a client that connects first may claim the broadcaster role. The server also uses permissive CORS for development. Do not expose this service to an untrusted network or the public internet until broadcaster authentication, explicit origin allowlisting, room isolation, TURN configuration, transport limits, and abuse controls are implemented.
 
-------------------------------------------------------------------------
+System-audio capture can include private material. Broadcast only audio you have the right to share, and notify listeners before starting a stream.
 
-# Tech Stack
+## Known limitations
 
-Frontend: - React.js - Vite - Tailwind CSS - Web Audio API
+- Only one global broadcaster is supported; there are no private rooms or multi-tenant isolation.
+- The sample listener socket URL is a local-network development address and must be changed for each deployment.
+- The project does not include a TURN server configuration; peer connectivity may fail across restrictive NATs/firewalls.
+- End-to-end audio quality and multi-listener scaling have not been benchmarked.
 
-Desktop Broadcaster: - Electron.js - WebRTC
+## License
 
-Backend: - Node.js - Express.js - Socket.io
-
-------------------------------------------------------------------------
-
-# Project Structure
-
-silent-disco ├── admin-client ├── listener-app └── server
-
-------------------------------------------------------------------------
-
-# Setup
-
-Clone repo
-
-git clone https://github.com/singhsubm/Audio-Broadcast-System.git
-
-Build listener app
-
-cd listener-app npm install npm run build
-
-Start server
-
-cd ../server npm install node index.js
-
-Start admin broadcaster
-
-cd admin-client npm install npm start
-
-------------------------------------------------------------------------
-
-# Future Improvements
-
--   Internet broadcasting with TURN server
--   Private rooms
--   Spotify API integration
--   Listener analytics
-
-------------------------------------------------------------------------
-
-Author: Shubham Singh
+No explicit license is currently declared. Contact the repository owner before reusing this code.
